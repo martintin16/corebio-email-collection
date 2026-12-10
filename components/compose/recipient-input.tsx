@@ -58,7 +58,8 @@ type SuggestionOption =
 export interface RecipientInputHandle {
   // Agrega grupos enteros como chips (lo usa el form para mandar a Cco los
   // grupos que se eligieron desde el campo "Para").
-  addGroups: (groups: PickedGroup[]) => void;
+  // Devuelve cuántos eran nuevos (los que ya estaban no se repiten).
+  addGroups: (groups: PickedGroup[]) => number;
 }
 
 interface RecipientInputProps {
@@ -78,6 +79,11 @@ interface RecipientInputProps {
   invalid?: boolean;
   describedBy?: string;
   disabled?: boolean;
+  /**
+   * Direcciones que ya están en los otros campos (Para/Cc/Cco): en "Elegir de
+   * contactos" aparecen tildadas como "ya agregado", igual que las de este.
+   */
+  otherFieldEmails?: string[];
 }
 
 function emailsOf(list: RecipientEntry[]): string[] {
@@ -96,6 +102,8 @@ function buildValue(list: RecipientEntry[], draft: string): string {
 }
 
 const EMPTY_DIRECTORY: ContactsDirectory = { status: "idle", groups: [], contacts: [] };
+/** Cuántos chips se ven antes de "y N más". */
+const COLLAPSE_AFTER = 8;
 
 // Campo "Para" de Redactar: un combobox de chips. Cada destinatario —persona
 // o grupo— es un chip que se quita solo; se puede seguir escribiendo una
@@ -118,6 +126,7 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
       disabled,
       onGroupsPicked,
       placeholder,
+      otherFieldEmails = [],
     },
     handleRef
   ) {
@@ -146,8 +155,15 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
   const [activeIndex, setActiveIndex] = useState(0);
   const [addingGroupId, setAddingGroupId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [directory, setDirectory] = useState<ContactsDirectory>(EMPTY_DIRECTORY);
   const directoryRequest = useRef(0);
+  // Búsqueda en Google mientras se escribe: suma "Otros contactos" (gente a
+  // la que la casilla ya le escribió aunque no esté agendada).
+  const [remote, setRemote] = useState<{ query: string; contacts: Contact[] }>({
+    query: "",
+    contacts: [],
+  });
 
   function apply(next: RecipientEntry[], nextDraft: string) {
     entriesRef.current = next;
@@ -171,6 +187,26 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
         setDirectory({ status: "error", groups: [], contacts: [] });
       });
   }, [mailboxId]);
+
+  // Busca en Google 300 ms después de dejar de escribir (no en cada tecla),
+  // desde 2 letras. Si falla (sin conexión, sin permiso de Otros contactos),
+  // quedan las sugerencias de la agenda: no se muestra ningún error.
+  const query = draft.trim();
+  useEffect(() => {
+    if (!focused || query.length < 2 || query.includes(",")) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      searchContacts(mailboxId, query)
+        .then((contacts) => {
+          if (!cancelled) setRemote({ query, contacts });
+        })
+        .catch(() => {});
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, mailboxId, focused]);
 
   // Otra casilla "De" = otros contactos: se descarta lo cargado (y cualquier
   // respuesta que todavía venga en camino) y se vuelve a pedir al usar el campo.
@@ -198,6 +234,7 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
       }
     }
     let contactCount = 0;
+    const offered = new Set<string>();
     for (const contact of directory.contacts) {
       if (contactCount >= 6) break;
       if (taken.has(contact.email.toLowerCase())) continue;
@@ -206,6 +243,18 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
         normalizeText(contact.email).includes(needle)
       ) {
         options.push({ type: "contact", contact });
+        offered.add(contact.email.toLowerCase());
+        contactCount += 1;
+      }
+    }
+    // Después, lo que encontró Google (incluye "Otros contactos"), sin repetir.
+    if (normalizeText(remote.query) === needle) {
+      for (const contact of remote.contacts) {
+        if (contactCount >= 6) break;
+        const key = contact.email.toLowerCase();
+        if (taken.has(key) || offered.has(key)) continue;
+        options.push({ type: "contact", contact });
+        offered.add(key);
         contactCount += 1;
       }
     }
@@ -347,7 +396,14 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
   }
 
   useImperativeHandle(handleRef, () => ({
-    addGroups: (groups) => apply(mergeGroups(entriesRef.current, groups), draft),
+    addGroups: (groups) => {
+      const current = entriesRef.current;
+      const added = groups.filter(
+        (g) => !current.some((e) => e.kind === "group" && e.groupId === g.id)
+      ).length;
+      apply(mergeGroups(current, groups), draft);
+      return added;
+    },
   }));
 
   function handlePicked(picked: PickedRecipients) {
@@ -429,6 +485,11 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
       return;
     }
     if (e.key === "Backspace" && draft === "") {
+      // Con chips ocultos ("y N más"), el último no se ve: primero se despliegan.
+      if (hiddenCount > 0) {
+        setShowAll(true);
+        return;
+      }
       const last = entriesRef.current[entriesRef.current.length - 1];
       // Solo una persona: quitar de un Backspace un grupo entero (12
       // contactos) sería demasiado fácil de hacer sin querer.
@@ -461,6 +522,11 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
   }
 
   const hasEntries = entries.length > 0;
+  // Con muchos destinatarios (por ejemplo, una lista pegada) se ven los
+  // primeros y "y N más", como en Gmail; desplegados, el campo tiene alto
+  // máximo y scrollea adentro.
+  const hiddenCount = showAll ? 0 : Math.max(entries.length - COLLAPSE_AFTER, 0);
+  const visibleEntries = hiddenCount > 0 ? entries.slice(0, COLLAPSE_AFTER) : entries;
 
   return (
     <>
@@ -469,9 +535,11 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
         onClick={(e) => {
           if (e.target === e.currentTarget) inputRef.current?.focus();
         }}
-        className="flex min-h-[28px] flex-1 flex-wrap items-center gap-1.5"
+        // min-w-0: sin esto, un grupo expandido (muchos chips) ensancha el campo
+        // más allá del formulario en vez de bajar de línea.
+        className="flex max-h-40 min-h-[28px] min-w-0 flex-1 flex-wrap items-center gap-1.5 overflow-y-auto"
       >
-        {entries.map((entry) =>
+        {visibleEntries.map((entry) =>
           entry.kind === "person" ? (
             <PersonChip
               key={entry.key}
@@ -490,6 +558,24 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
               onRemoveMember={(contactId) => removeMember(entry.key, contactId)}
             />
           )
+        )}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowAll(true)}
+            className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-200"
+          >
+            y {hiddenCount} más
+          </button>
+        )}
+        {showAll && entries.length > COLLAPSE_AFTER && (
+          <button
+            type="button"
+            onClick={() => setShowAll(false)}
+            className="rounded-full px-2 py-0.5 text-xs text-primary-700 hover:underline"
+          >
+            ver menos
+          </button>
         )}
 
         <input
@@ -510,7 +596,8 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
           value={draft}
           disabled={disabled}
           placeholder={
-            hasEntries ? "Escribir o buscar…" : placeholder ?? "nombre@mail.com o buscá un contacto"
+            // Corto a propósito: en el celular el campo es angosto y uno largo se cortaba.
+            hasEntries ? "Escribir o buscar…" : placeholder ?? "Email o contacto"
           }
           onChange={(e) => handleDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -580,8 +667,15 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
                       </>
                     ) : (
                       <span className="min-w-0 flex-1 truncate text-gray-800">
-                        {option.contact.name}{" "}
-                        <span className="text-gray-400">&lt;{option.contact.email}&gt;</span>
+                        {/* Sin nombre (o con la dirección como nombre), solo la dirección: no repetirla. */}
+                        {option.contact.name && option.contact.name !== option.contact.email ? (
+                          <>
+                            {option.contact.name}{" "}
+                            <span className="text-gray-400">&lt;{option.contact.email}&gt;</span>
+                          </>
+                        ) : (
+                          option.contact.email
+                        )}
                       </span>
                     )}
                   </li>
@@ -599,6 +693,9 @@ export const RecipientInput = forwardRef<RecipientInputHandle, RecipientInputPro
         directory={directory}
         onRetryDirectory={loadDirectory}
         onAdd={handlePicked}
+        presentEmails={
+          new Set([...emailsOf(entries), ...otherFieldEmails].map((email) => email.toLowerCase()))
+        }
       />
     </>
   );
@@ -623,23 +720,19 @@ function PersonChip({
   return (
     <span
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1 text-xs",
+        // Ancho máximo: con la dirección entera cada chip ocupaba un renglón
+        // y con muchos destinatarios el campo se volvía una columna larga.
+        "inline-flex max-w-[7rem] items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1 text-xs",
         valid
           ? subtle
             ? "border border-gray-200 bg-white text-gray-800"
             : "bg-gray-100 text-gray-800"
           : "bg-danger-bg text-danger-text"
       )}
+      title={name ? `${name} <${email}>` : email}
     >
-      <span className="truncate">
-        {name ? (
-          <>
-            {name} <span className={valid ? "text-gray-400" : "text-danger-text/70"}>&lt;{email}&gt;</span>
-          </>
-        ) : (
-          email
-        )}
-      </span>
+      {/* Con nombre se ve solo el nombre; la dirección completa, al pasar el mouse. */}
+      <span className="truncate">{name || email}</span>
       {!valid && <span className="sr-only"> (no es un email válido)</span>}
       <button
         type="button"

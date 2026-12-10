@@ -64,12 +64,15 @@ export function SidebarContent({ role, userEmail, onNavigate }: SidebarContentPr
 // justo debajo, sin popup ni estado que coordinar.
 function AccountMenu({ userEmail }: { userEmail: string }) {
   const router = useRouter();
+  const pathname = usePathname();
   const initials = userEmail.slice(0, 2).toUpperCase();
 
   async function handleSignOut() {
     const supabase = createClient();
     await supabase.auth.signOut();
-    router.push("/login");
+    // Al volver a entrar, el login lleva de nuevo a esta página (?next=).
+    // Si entra alguien sin permiso para verla, el middleware lo redirige.
+    router.push(`/login?next=${encodeURIComponent(pathname ?? "/inbox")}`);
     router.refresh();
   }
 

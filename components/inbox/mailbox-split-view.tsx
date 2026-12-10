@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { useMailboxPath } from "@/components/inbox/use-mailbox-path";
 import { cn } from "@/lib/utils";
 
 interface MailboxSplitViewProps {
@@ -20,8 +20,8 @@ interface MailboxSplitViewProps {
  * Programados a la vez.
  */
 export function MailboxSplitView({ listPanel, children }: MailboxSplitViewProps) {
-  const pathname = usePathname();
-  const rest = (pathname ?? "").split("/").filter(Boolean).slice(2); // después de "inbox", "[mailboxId]"
+  // Lo que sigue a "inbox", "[mailboxId]" (se mantiene con Redactar abierto como modal).
+  const { rest } = useMailboxPath();
   // rest = []                  → /inbox/mbx_1            → Recibidos, sin selección
   // rest = [messageId]         → /inbox/mbx_1/msg_1       → Recibidos, mensaje abierto
   // rest = ["sent"]            → /inbox/mbx_1/sent        → Enviados, sin selección
@@ -31,17 +31,18 @@ export function MailboxSplitView({ listPanel, children }: MailboxSplitViewProps)
     rest.length > 0 && rest[0] !== "scheduled" && !(rest[0] === "sent" && rest.length === 1);
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full min-h-0">
       <div
         className={cn(
-          "w-full flex-col border-r border-gray-200 md:flex md:w-full md:max-w-[280px] md:shrink-0",
+          // min-h-0: la lista scrollea adentro de esta columna (ver MailboxListPanel).
+          "min-h-0 w-full flex-col border-r border-gray-200 md:flex md:w-full md:max-w-[280px] md:shrink-0",
           hasSelection ? "hidden" : "flex"
         )}
       >
         {listPanel}
       </div>
 
-      <div className={cn("min-w-0 flex-1 md:block", hasSelection ? "block" : "hidden")}>
+      <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-y-auto md:block", hasSelection ? "block" : "hidden")}>
         {children}
       </div>
     </div>

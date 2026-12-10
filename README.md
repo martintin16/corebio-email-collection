@@ -131,11 +131,13 @@ en el futuro; si no, muestra el error dentro del mismo menú sin cerrarlo.
 **Fechas:** se guardan en UTC (`scheduledAt` como ISO 8601) y se muestran siempre en horario de
 Argentina — así es como se van a persistir cuando exista el backend real.
 
-**Limitación conocida (mock):** al igual que el resto de las acciones simuladas del proyecto (crear
-usuario, reconectar casilla, etc.), `scheduleMessage()` no persiste en ningún lado — solo simula el
-viaje de ida y vuelta y muestra el toast de éxito. La etapa 5 ("Programados") va a mostrar su propio
-listado de ejemplo en vez de reflejar lo que se programó acá; se van a unir cuando el backend exista
-de verdad y ambas puntas lean/escriban del mismo lugar.
+**Editar un programado** (Addendum 5): el botón principal es **"Guardar cambios"** y mantiene la fecha
+(el PATCH va sin `scheduledAt`). Arriba se ve "Programado para el lunes 2 de noviembre, 08:00". El menú
+suma "Enviar ahora" arriba de las opciones de siempre, y "Elegir fecha y hora" abre con la fecha que ya
+tiene. Si la fecha ya no se puede mantener (falló, o falta menos de un minuto y pico), el botón pasa a
+"Guardar y enviar ahora" y el aviso lo explica. Las fechas se muestran en 24 h ("el lunes 2 de
+noviembre, 08:00", `formatScheduledAt` usa `formatFullDate`). La lista de Programados muestra los
+adjuntos como chips que se pueden descargar (`AttachmentList` con `source: scheduled`).
 
 **Por qué no hay "send later" nativo:** la Gmail API no tiene ese endpoint — el backend va a necesitar
 guardar el mensaje con su fecha y un job periódico propio (ver el PDF de especificación) que lo
@@ -227,9 +229,72 @@ la persona elige a quién reenviarlo. Comparte el mecanismo `initialValues` de `
 existía para "Editar" un envío programado (etapa 5); ambos casos ahora conviven en el mismo `page.tsx`
 de Compose vía `?edit=` o `?forward=` (mutuamente excluyentes, `edit` gana si por error vinieran los dos).
 
-**Limitación conocida (mock):** igual que "Programados", es un listado de ejemplo fijo — mandar un
-mensaje desde Redactar/Responder no agrega una fila acá todavía. Se van a unir cuando exista el
-backend real y ambas puntas lean/escriban del mismo lugar.
+**Detalles del Addendum 5 sin cambios de diseño:** con una sola casilla, Redactar muestra "De" como texto
+y Plantillas dice de qué casilla son; el contador de destinatarios está abajo, junto a los botones (las
+sugerencias de contactos lo tapaban); la lista de atrás de un modal (Redactar, Reenviar, Editar) y el
+selector de casilla mantienen la pestaña en la que se estaba (`useMailboxPath`); Enviados vacío ofrece
+"Redactar" con esa casilla (`/compose?mailbox=<id>`); en "Elegir de contactos" los que ya están en el
+campo aparecen tildados ("ya agregado"); elegir un grupo que ya está en Cco avisa en vez de no hacer
+nada; los diálogos fuerzan `text-left` (heredaban la alineación de la columna de acciones de las tablas).
+
+**Mucho contenido (revisión de volumen):** el shell tiene alto fijo (`h-dvh`) y cada columna scrollea por su
+cuenta: con una lista larga quedan fijos el menú, el selector de casilla, las pestañas y el detalle. Los
+diálogos (`Dialog` y el modal de Redactar) tienen alto máximo: título y X arriba, cuerpo con scroll, y en
+Redactar el pie con "Enviar" queda pegado abajo (sticky). La lista de Gestionar Drive y el menú de
+plantillas tienen scroll propio; el filtro de etiquetas es una sola línea con scroll horizontal. En el
+detalle, muchos destinatarios se muestran como "para a, b, c y N más" (`AddressSummary`), y los textos
+largos sin espacios, imágenes y tablas anchas no ensanchan la columna (`.email-body`). La tabla de
+usuarios resume las casillas ("a, b y 3 más").
+
+**Más de 25 mails (Fase 10 del backend):** Recibidos y Enviados llegan de a una página
+(`{ items, nextPageToken }`). El layout pide la primera; al final de cada lista, "Cargar más" pide la
+siguiente (`loadMoreMessages` / `loadMoreSent`, acciones con `ActionResult`). `usePagedList` conserva lo
+cargado cuando la primera página se vuelve a pedir sola (refresco, enviar): si un mail nuevo empuja al
+último de la primera página, no se pierde. El filtro por etiqueta sigue siendo sobre lo ya cargado.
+
+**Redactar con mucho contenido (Addendum 5, página 53):** Redactar mide 600 px. En Para/Cc/Cco se ven
+8 chips y "y N más" (desplegado, el campo tiene alto máximo y scrollea; las etiquetas van arriba). Los
+adjuntos se validan al elegirlos con los límites del backend (`lib/attachments.ts`: 10 archivos, 20 MB,
+contando los reenviados), en chips de un renglón con tamaño y el total arriba; Responder valida igual.
+En la lista de Programados, más de 2 adjuntos se resumen ("📎 10 adjuntos · 8,1 MB") y se despliegan al
+tocarlos. Cerrar el modal con algo sin enviar (X, Escape, fondo o Cancelar) pregunta "¿Descartar el
+mensaje?" (`ComposeBlockingProvider.requestClose`).
+
+**Antes del deploy:** pantalla de error para todo el panel (`app/(dashboard)/error.tsx`, con "Reintentar" y
+"Volver a la bandeja"), 404 general en castellano (`app/not-found.tsx`) y `app/global-error.tsx` como último
+recurso. Favicon (`app/icon.svg`): el mismo sobre blanco sobre verde del menú.
+
+**Pendientes, fase 1:** "Para"/Cc/Cco buscan también en Google mientras se escribe (300 ms después de la
+última tecla, desde 2 letras): suma "Otros contactos", a quienes la casilla ya les escribió. "Elegir de
+contactos" marca como "ya agregado" también a quienes están en otro campo. La página completa de Redactar
+pregunta "¿Descartar el mensaje?" igual que el modal, y cerrar o recargar la pestaña con algo sin enviar
+hace que el navegador pregunte.
+
+**Buscar, conversación y no leídos (Addendum 6, backend Fase 11):**
+- **Buscador** (`MailboxSearch`) debajo de las pestañas de Recibidos y Enviados: busca con la búsqueda de
+  Gmail al apretar Enter o al dejar de escribir medio segundo (desde 2 letras). La búsqueda vive en
+  `ListQueryProvider` (layout de la casilla) y se limpia al cambiar de pestaña o de casilla.
+- **Etiquetas desde Gmail**: el filtro es de una etiqueta por vez (`MailboxLabelsProvider.filterId`) y
+  la lista la pide a Gmail, combinada con la búsqueda. Con búsqueda o filtro, `useSearchPage` pide la
+  primera página desde el navegador (`listMessages` / `listSentMessages`) y `usePagedList` sigue con
+  "Cargar más"; el refresco de cada minuto repite la búsqueda sin vaciar la lista. `ListStatusBar` dice
+  qué se está viendo y cómo volver.
+- **Clip** en las filas con adjuntos (`AttachmentClip`, en `MessageRow` y `SentMessageRow`).
+- **Conversación** en el detalle de recibidos y enviados (`Conversation` + `ThreadMessageItem`): los
+  otros mensajes del hilo colapsados en una línea y el abierto completo; con más de 5, los del medio en
+  "N mensajes más" (`lib/conversation.ts`). Si el hilo no se puede traer, el detalle se ve como antes.
+  `MessageMeta` arma la línea de remitente, destinatarios y fecha en los tres lugares.
+- **"(3) Corebio Mail"** en la pestaña del navegador con los no leídos de Recibidos (`useUnreadTitle`,
+  con el `inboxUnread` del chequeo de cada minuto).
+
+**Reenviar también un recibido** (agregado después, ver Addendum 5 del PDF): el detalle de un recibido
+tiene "Reenviar" al lado de "Responder" (mismo `ForwardButton`, vía `secondaryAction` de `ReplyBox`).
+Redactar lo distingue por la URL: `?forward=<id>&mailbox=<casilla>` es un recibido (lo pide con
+`getMessage`), `?forward=<id>` solo es un enviado. Esa lógica vive en `lib/compose-prefill.ts`, que usan
+las dos páginas de Compose. La cita lleva De, Fecha, Asunto, Para y Cc del original, todo escapado (el
+asunto y el cuerpo de un recibido los escribe un tercero). Responder y Reenviar se muestran solo con
+`canSend` en esa casilla. Los dos detalles muestran la fecha completa en horario de Argentina
+(`formatFullDate`).
 
 ## Acceso a Drive
 
@@ -352,36 +417,79 @@ que consumen tanto Inbox como Compose (`getMailboxesForCurrentUser`).
 - Mostrar / ocultar contraseña.
 - Accesible: labels asociados, `aria-invalid`, `aria-describedby`, foco visible, orden de tabulación correcto.
 
+## Conexión con el backend
+
+El front habla con el backend (NestJS, repo `corebio-email-backend`) en `NEXT_PUBLIC_API_URL`.
+
+**Un archivo por entidad en `lib/api/`**, como los módulos del backend. Las pages y los componentes
+llaman funciones (`await getUsers()`, `await getMessages(mailboxId)`) y no saben de URLs ni tokens:
+
+```
+lib/api/
+  http.server.ts        interno: pedidos desde el servidor de Next (token de la sesión, por cookies)
+  http.browser.ts       interno: pedidos desde el navegador, solo para lo que lleva archivos
+  errors.ts             ApiError y ActionResult
+  auth.ts, mailboxes.ts, users.ts, messages.ts, scheduled-messages.ts,
+  templates.ts, contacts.ts, drive.ts          "use server": casi todo
+  messages.browser.ts, scheduled-messages.browser.ts   enviar/responder/programar con adjuntos y descargas
+  revalidate.ts         "use server": avisar a Next que cambiaron las bandejas
+  sync.ts               "use server": estado de la casilla, para ver mails nuevos sin recargar
+```
+
+- **Casi todo corre en el servidor de Next** (`"use server"`): sirve igual desde una page o desde un
+  componente del navegador, y el token del usuario nunca pasa por el navegador.
+- **Lo que lleva archivos va directo del navegador al backend**: Vercel corta en 4,5 MB lo que pasa por
+  el servidor de Next, y los adjuntos pueden ser de 20 MB. Ahí se usa el token de la sesión de Supabase
+  que el navegador ya tiene para el login.
+- **Lecturas** devuelven los datos y, si fallan, lanzan `ApiError` (si la sesión venció, al login).
+  **Acciones** (enviar, guardar, borrar) devuelven `{ ok: true, data }` o `{ ok: false, error }`: en
+  producción Next oculta el texto de los errores que vienen del servidor, y el formulario necesita el
+  mensaje real del backend (ej. "quedan 3 destinatarios hoy"). `error.code` distingue los casos
+  especiales (`RECIPIENT_LIMIT_EXCEEDED`, `TEMPLATE_NAME_TAKEN`, `mailbox_needs_reconnect`…).
+
+### Que lo que se ve esté al día
+
+Las listas de la casilla (Recibidos, Enviados, Programados y el contador) las pide el layout de
+`/inbox/[mailboxId]`, y Next **no vuelve a pedir un layout** al navegar adentro (abrir un mail, cambiar de
+pestaña) ni se entera de lo que va directo del navegador al backend. Por eso:
+
+- **Después de enviar, responder, reenviar, programar o editar**, Redactar llama a `revalidateInbox()`
+  antes de volver. En Next 14, `revalidatePath` dentro de una Server Action vacía también el caché del
+  router del navegador. Desde la página completa de `/compose` vuelve a la casilla elegida en "De".
+- **Cancelar un programado** revalida en la misma acción: baja el contador "Programados (N)".
+- **Leído al abrir**: el backend lo marca en Gmail; la lista lo marca al momento (`MessageList`), sin
+  esperar a pedirla de nuevo.
+- **Editar permisos** carga lo guardado cada vez que se abre: el diálogo queda montado y, si no,
+  mostraba lo de antes de guardar (y guardar otra vez lo revertía).
+- **Mails nuevos** (`MailboxRefresh`, al lado del selector de casilla): cada 60 segundos con la pestaña
+  visible, y al volver a ella (no más de una vez cada 15 segundos), pide `GET /mailboxes/:id/sync-state` (1 unidad de cuota de Gmail). Si
+  cambió, `router.refresh()`: vuelve a pedir las listas sin perder lo que se está escribiendo. El botón
+  "Actualizar" hace lo mismo a mano. Los chequeos de fondo usan `getOrNull` (si fallan no llevan al
+  login, para no cortar a quien está escribiendo).
+
 ## Setup para correrlo y probarlo
 
-`npm install && npm run dev` no alcanza solo: el login pega de verdad contra Supabase Auth (es lo único que
-nunca estuvo mockeado — todo lo demás sí lo está). Pasos completos:
+El front necesita el backend corriendo (repo `corebio-email-backend`): ya no hay datos mock.
 
 1. **Node 18.18+ o 20+** (lo que pide Next 14.2).
 2. `npm install`.
-3. Crear un proyecto en Supabase (ya tenés cuenta) si todavía no tenés uno para este proyecto.
-4. `cp .env.example .env.local` y completar `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` —
-   están en Project Settings → API de tu proyecto de Supabase.
-5. **Crear al menos un usuario a mano** en el dashboard de Supabase (Authentication → Users → Add user, con
-   email + contraseña). Esto es necesario porque "Nuevo usuario" en el panel de admin todavía es mock — no
-   crea la cuenta real en Supabase, así que sin este paso no hay con qué loguearse.
-6. Si querés ver las pantallas de `/admin` (Usuarios, Casillas), a ese usuario hay que asignarle el rol a
-   mano: en el SQL Editor de Supabase,
-   ```sql
-   update auth.users
-   set raw_app_meta_data = raw_app_meta_data || '{"role": "admin"}'
-   where email = 'tu-email@ejemplo.com';
-   ```
-   Sin esto, `lib/auth/session.ts` lo trata como `role: "user"` por default y el middleware te redirige de
-   `/admin` a `/inbox`. Esto es un parche manual para poder probar — el mecanismo real (un Auth Hook que
-   calcule el rol automáticamente al loguearse) todavía no está armado, queda para el backend.
-7. `npm run dev` y entrar con ese email/contraseña.
-
-**Qué vas a poder probar de verdad:** login real (con ese usuario), logout, y toda la navegación /
-formularios / modales / estados del resto de la app. **Qué vas a ver pero no es real todavía:** los mensajes
-del inbox, los usuarios y casillas de `/admin`, y cualquier alta/baja/edición ahí — son todos datos mock en
-`lib/api/` que vuelven a su estado inicial cada vez que reiniciás el servidor (no hay ninguna base de datos
-detrás todavía, eso es justamente el backend que sigue).
+3. `cp .env.example .env.local` y completar:
+   - `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` (Project Settings → API de Supabase).
+   - `NEXT_PUBLIC_API_URL`: `http://localhost:4000` con el backend local (`npm run start:dev` en ese
+     repo). En el backend, `CORS_ORIGINS` tiene que incluir `http://localhost:3000`.
+4. **El primer admin se crea a mano** (después, el resto se invita desde Admin → Usuarios):
+   1. Supabase → Authentication → Users → Add user (email + contraseña).
+   2. En el SQL Editor, darle el rol en los dos lugares (la base, que es la que manda en el backend,
+      y `app_metadata`, que usa el middleware del front para mostrar `/admin`):
+      ```sql
+      update public.user_profiles set role = 'admin', status = 'active'
+      where id = (select id from auth.users where email = 'tu-email@ejemplo.com');
+      update auth.users
+      set raw_app_meta_data = raw_app_meta_data || '{"role": "admin"}'
+      where email = 'tu-email@ejemplo.com';
+      ```
+5. `npm run dev` y entrar con ese usuario. Desde Admin → Casillas se conectan las casillas con Google y
+   desde Admin → Usuarios se invita al resto y se asignan los permisos por casilla.
 
 ## Admin: Usuarios y Casillas
 
@@ -555,9 +663,12 @@ Todo con datos mock (`lib/api/labels.ts`, `lib/api/contacts.ts`); la integració
 
 ## Pendiente
 
-Todo lo que queda es explícitamente responsabilidad del backend, no front sin terminar: el envío/recepción
-real de mails (Gmail API), la persistencia real detrás de cada Server Action en `lib/actions/` y función en
-`lib/api/` (hoy todas mockeadas con un `delay()` — ver los `TODO` en cada archivo), y el Auth Hook de
-Supabase que calcula el rol real (`lib/auth/session.ts` ya asume su forma pero no existe todavía). El
-frontend cubre todas las vistas, componentes y estados del PDF de especificación aprobado, con cada acción
-del flujo llevando a algo real — lo que sigue es construir ese backend en NestJS.
+El front ya está conectado al backend real (ver "Conexión con el backend"). Queda:
+
+- **Lint**: el front no tiene ESLint configurado (`next lint` abre la configuración interactiva). Si se suma,
+  configurarlo para que avise sin romper `next build`. La red de seguridad hoy es TypeScript estricto en el build.
+- **Deploy**: backend en Railway y `NEXT_PUBLIC_API_URL` de producción en Vercel. Esta conexión no se pasa a
+  `main` hasta que el backend esté publicado (si no, la versión de Vercel queda sin backend).
+- Opcional: sumar "Otros contactos" al autocompletado de "Para" buscando con `searchContacts(mailboxId, q)`
+  (con ~300 ms de espera después de tipear), y filtrar por etiqueta desde Gmail (`?labelId=`) en vez de
+  sobre los mensajes ya cargados.
